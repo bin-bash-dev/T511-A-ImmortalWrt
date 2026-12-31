@@ -11,6 +11,10 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def marker_seen(output, marker):
+    return any(line.strip() == marker for line in output.splitlines())
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("image", type=Path)
@@ -46,14 +50,14 @@ def main():
     deadline = time.monotonic() + 150
     marker_commands = (
         "\n"
-        "echo __T511_A_G1_BEGIN__\n"
+        "printf '__%s__\\n' 'T511_A_G1_BEGIN'\n"
         "uname -a\n"
         "cat /proc/cmdline\n"
-        "pidof procd && echo __PROCD_OK__\n"
-        "ubus list && echo __UBUS_OK__\n"
-        "mount | grep ' on / type tmpfs ' && echo __RAM_ROOT__\n"
-        "test ! -e /proc/mtd && echo __NO_MTD__\n"
-        "echo __T511_A_G1_PASS__\n"
+        "pidof procd && printf '__%s__\\n' 'PROCD_OK'\n"
+        "ubus list && printf '__%s__\\n' 'UBUS_OK'\n"
+        "mount | grep ' on / type tmpfs ' && printf '__%s__\\n' 'RAM_ROOT'\n"
+        "test ! -e /proc/mtd && printf '__%s__\\n' 'NO_MTD'\n"
+        "printf '__%s__\\n' 'T511_A_G1_PASS'\n"
     ).encode()
     try:
         while time.monotonic() < deadline:
@@ -75,7 +79,7 @@ def main():
                 process.stdin.flush()
                 commands_sent = True
             required = (b"__PROCD_OK__", b"__UBUS_OK__", b"__RAM_ROOT__", b"__NO_MTD__", b"__T511_A_G1_PASS__")
-            if all(marker in output for marker in required):
+            if all(marker_seen(output, marker) for marker in required):
                 passed = True
                 break
         if passed:
@@ -101,7 +105,7 @@ def main():
             process.wait(timeout=5)
 
     required = (b"__PROCD_OK__", b"__UBUS_OK__", b"__RAM_ROOT__", b"__NO_MTD__", b"__T511_A_G1_PASS__")
-    missing = [marker.decode() for marker in required if marker not in output]
+    missing = [marker.decode() for marker in required if not marker_seen(output, marker)]
     passed = not missing and b"maxcpus=1" in output and b"skip_initramfs" not in output
     print(f"QEMU virt smoke: {'PASS' if passed else 'FAIL'}; missing={missing}")
     print("This result does not validate Hi9500 registers, clocks, PSCI, watchdog or boot entry.")
