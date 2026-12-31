@@ -26,7 +26,7 @@ def main():
     command = [
         "qemu-system-aarch64",
         "-machine", "virt,gic-version=2",
-        "-cpu", "cortex-a73",
+        "-cpu", "cortex-a72",
         "-smp", "1",
         "-m", "256M",
         "-kernel", str(image),
@@ -47,6 +47,7 @@ def main():
     entered = False
     commands_sent = False
     passed = False
+    stdout_eof = False
     deadline = time.monotonic() + 150
     marker_commands = (
         "\n"
@@ -66,9 +67,12 @@ def main():
             for key, _ in selector.select(timeout=0.25):
                 chunk = os.read(key.fileobj.fileno(), 65536)
                 if not chunk:
-                    continue
+                    stdout_eof = True
+                    break
                 output.extend(chunk)
                 print(chunk.decode("utf-8", errors="replace"), end="", flush=True)
+            if stdout_eof:
+                break
             recent = bytes(output[-16384:])
             if not entered and b"Please press Enter to activate this console" in recent:
                 process.stdin.write(b"\n")
