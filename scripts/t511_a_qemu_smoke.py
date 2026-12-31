@@ -27,10 +27,9 @@ def main():
         "qemu-system-aarch64",
         "-machine", "virt,gic-version=2",
         "-cpu", "cortex-a72",
-        "-smp", "1",
+        "-smp", "2",
         "-m", "256M",
         "-kernel", str(image),
-        "-append", "earlycon=pl011,0x9000000 console=ttyAMA0,115200 maxcpus=1 rdinit=/init",
         "-nic", "none",
         "-monitor", "none",
         "-display", "none",
@@ -54,6 +53,8 @@ def main():
         "printf '__%s__\\n' 'T511_A_G1_BEGIN'\n"
         "uname -a\n"
         "cat /proc/cmdline\n"
+        "cat /sys/devices/system/cpu/online\n"
+        "test \"$(cat /sys/devices/system/cpu/online)\" = 0 && printf '__%s__\\n' 'SINGLE_CPU'\n"
         "pidof procd && printf '__%s__\\n' 'PROCD_OK'\n"
         "ubus list && printf '__%s__\\n' 'UBUS_OK'\n"
         "mount | grep ' on / type tmpfs ' && printf '__%s__\\n' 'RAM_ROOT'\n"
@@ -82,7 +83,7 @@ def main():
                 process.stdin.write(marker_commands)
                 process.stdin.flush()
                 commands_sent = True
-            required = (b"__PROCD_OK__", b"__UBUS_OK__", b"__RAM_ROOT__", b"__NO_MTD__", b"__T511_A_G1_PASS__")
+            required = (b"__PROCD_OK__", b"__UBUS_OK__", b"__RAM_ROOT__", b"__NO_MTD__", b"__SINGLE_CPU__", b"__T511_A_G1_PASS__")
             if all(marker_seen(output, marker) for marker in required):
                 passed = True
                 break
@@ -108,9 +109,15 @@ def main():
             process.kill()
             process.wait(timeout=5)
 
-    required = (b"__PROCD_OK__", b"__UBUS_OK__", b"__RAM_ROOT__", b"__NO_MTD__", b"__T511_A_G1_PASS__")
+    required = (b"__PROCD_OK__", b"__UBUS_OK__", b"__RAM_ROOT__", b"__NO_MTD__", b"__SINGLE_CPU__", b"__T511_A_G1_PASS__")
     missing = [marker.decode() for marker in required if not marker_seen(output, marker)]
-    passed = not missing and b"maxcpus=1" in output and b"skip_initramfs" not in output
+    expected_cmdline = b"earlycon console=ttyAMA0,115200 maxcpus=1 rdinit=/init"
+    earlycon_enabled = b"earlycon: pl11 at MMIO" in output and b"bootconsole [pl11] enabled" in output
+    passed = not missing and marker_seen(output, expected_cmdline) and earlycon_enabled and b"skip_initramfs" not in output
+    if not marker_seen(output, expected_cmdline):
+        missing.append("exact forced /proc/cmdline")
+    if not earlycon_enabled:
+        missing.append("DT-selected PL011 earlycon")
     print(f"QEMU virt smoke: {'PASS' if passed else 'FAIL'}; missing={missing}")
     print("This result does not validate Hi9500 registers, clocks, PSCI, watchdog or boot entry.")
     if not passed:

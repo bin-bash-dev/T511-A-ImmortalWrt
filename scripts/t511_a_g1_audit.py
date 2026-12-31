@@ -95,14 +95,15 @@ def source_audit(audit):
     dts_text = "\n".join(path.read_text(encoding="utf-8") for path in dts_dir.glob("*.dts*"))
     for forbidden in ("root=/dev/mtd", "skip_initramfs", "maxcpus=2"):
         audit.require(forbidden not in dts_text, f"stock boot argument excluded: {forbidden}")
-    for token in ("earlycon=pl011,0xe4024000", "console=ttyAMA0,115200", "maxcpus=1", "rdinit=/init"):
-        audit.require(token in dts_text, f"research boot argument present: {token}")
+    audit.require('stdout-path = "serial0:115200n8"' in dts_text, "DT stdout-path selects PL011 earlycon")
+    audit.require("bootargs" not in dts_text, "DT has no second boot-argument source")
 
     seed = (ROOT / ".github/configs/t511-a-g1.config").read_text(encoding="utf-8")
     for token in ("CONFIG_KERNEL_DEVTMPFS=y", "CONFIG_KERNEL_DEVTMPFS_MOUNT=y", "CONFIG_TARGET_INITRAMFS_FORCE=y"):
         audit.require(token in seed, f"top-level seed contains {token}")
     target_config = (TARGET / "hi9500/config-6.12").read_text(encoding="utf-8")
-    for token in ('CONFIG_CMDLINE="rdinit=/init"', "CONFIG_CMDLINE_EXTEND=y"):
+    expected_cmdline = 'CONFIG_CMDLINE="earlycon console=ttyAMA0,115200 maxcpus=1 rdinit=/init"'
+    for token in (expected_cmdline, "CONFIG_CMDLINE_FORCE=y"):
         audit.require(token in target_config, f"INITRAMFS_FORCE dependency present: {token}")
 
     feeds = (ROOT / "feeds.conf.default").read_text(encoding="utf-8").splitlines()
@@ -224,7 +225,7 @@ def audit_dtb(audit, dtb, output_dir):
     audit.require(timer and "clock-frequency" not in timer, "timer rate comes from CNTFRQ_EL0")
     chosen = nodes["chosen"]
     bootargs = property_string(chosen, "bootargs") if chosen else None
-    audit.require(bootargs == "earlycon=pl011,0xe4024000 console=ttyAMA0,115200 maxcpus=1 rdinit=/init", "clean single-core RAM bootargs", bootargs)
+    audit.require(chosen and bootargs is None, "DT bootargs absent under forced kernel command line", bootargs)
     audit.require(property_string(chosen, "stdout-path") == "serial0:115200n8" if chosen else False, "PL011 stdout path")
     for forbidden in ("balong-fmc", "nandflash", "gmac", "dwc3", "mloader", "rnic", "espe", "watchdog"):
         audit.require(forbidden not in text.lower(), f"unsupported hardware absent from DTB: {forbidden}")
@@ -307,7 +308,8 @@ def artifact_audit(audit, output_dir):
             "CONFIG_COMMON_CLK", "CONFIG_DEVTMPFS",
             "CONFIG_DEVTMPFS_MOUNT", "CONFIG_SERIAL_AMBA_PL011",
             "CONFIG_SERIAL_AMBA_PL011_CONSOLE", "CONFIG_BLK_DEV_INITRD",
-            "CONFIG_CMDLINE_EXTEND", "CONFIG_INITRAMFS_FORCE",
+            "CONFIG_CMDLINE_FORCE", "CONFIG_INITRAMFS_FORCE", "CONFIG_SERIAL_EARLYCON",
+            "CONFIG_OF_EARLY_FLATTREE",
         ):
             audit.require(config.get(key) == "y", f"final kernel {key}=y", config.get(key))
         for key in (
@@ -321,7 +323,10 @@ def artifact_audit(audit, output_dir):
         audit.require(config.get("CONFIG_ARM64_VA_BITS") == "39", "final kernel ARM64_VA_BITS=39", config.get("CONFIG_ARM64_VA_BITS"))
         audit.require(config.get("CONFIG_ARM64_PA_BITS") == "48", "final kernel ARM64_PA_BITS=48", config.get("CONFIG_ARM64_PA_BITS"))
         audit.require(config.get("CONFIG_PAGE_SHIFT") == "12", "final kernel PAGE_SHIFT=12", config.get("CONFIG_PAGE_SHIFT"))
-        audit.require(config.get("CONFIG_CMDLINE") == '"rdinit=/init"', "built-in initramfs entry fallback", config.get("CONFIG_CMDLINE"))
+        expected_cmdline = '"earlycon console=ttyAMA0,115200 maxcpus=1 rdinit=/init"'
+        audit.require(config.get("CONFIG_CMDLINE") == expected_cmdline, "complete forced research command line", config.get("CONFIG_CMDLINE"))
+        audit.require(config.get("CONFIG_CMDLINE_FROM_BOOTLOADER", "n") == "n", "bootloader command line is not inherited")
+        audit.require(config.get("CONFIG_CMDLINE_EXTEND", "n") == "n", "ARM64 does not rely on CMDLINE_EXTEND")
         fixed_clock = kernel_dir / "drivers/clk/clk-fixed-rate.o"
         audit.require(fixed_clock.is_file(), "fixed-rate clock driver object built", fixed_clock)
         audit.require(bool(config.get("CONFIG_INITRAMFS_SOURCE")) and config.get("CONFIG_INITRAMFS_SOURCE") != '""', "initramfs source recorded", config.get("CONFIG_INITRAMFS_SOURCE"))

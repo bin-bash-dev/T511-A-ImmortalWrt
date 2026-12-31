@@ -13,7 +13,6 @@
 
 	chosen {
 		stdout-path = "serial0:115200n8";
-		bootargs = "earlycon=pl011,0xe4024000 console=ttyAMA0,115200 maxcpus=1 rdinit=/init";
 	};
 };
 

@@ -18,6 +18,10 @@ The timer has no guessed `clock-frequency`: archived DT properties disagree
 (28.9 MHz versus 19.2 MHz), so firmware-provided `CNTFRQ_EL0` must be checked.
 The fixed UART clocks are a handoff experiment, not a Hi9500 CRG driver.
 
+The G1 kernel forces `earlycon console=ttyAMA0,115200 maxcpus=1 rdinit=/init`
+and ignores bootloader arguments and external initrd images. Earlycon uses the
+DT `stdout-path`; changing this research policy requires a kernel rebuild.
+
 NAND/FMC, Ethernet/GMAC, USB/DWC3, PCIe, modem control/data paths, DVFS, CPU
 idle and watchdog nodes are intentionally absent. There is no network board
 configuration because no verified AP-side network device exists yet.
