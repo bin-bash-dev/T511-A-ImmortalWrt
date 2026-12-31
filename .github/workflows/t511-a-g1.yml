@@ -54,7 +54,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          if ! yes '' | make kernel_oldconfig V=s > kernel-oldconfig.log 2>&1; then
+          if ! yes '' | make -j"$(nproc)" kernel_oldconfig V=s > kernel-oldconfig.log 2>&1; then
             tail -n 200 kernel-oldconfig.log
             exit 1
           fi
