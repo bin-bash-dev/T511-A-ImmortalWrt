@@ -1,0 +1,15 @@
+From: T511-A source port
+Subject: arm64: dts: build the Hi9500 T511-A research DT
+
+The research target builds this DT explicitly even though Hi9500 is not part
+of the mainline ARCH_HISI platform family.
+
+--- a/arch/arm64/boot/dts/hisilicon/Makefile
++++ b/arch/arm64/boot/dts/hisilicon/Makefile
+@@ -1,5 +1,6 @@
+ # SPDX-License-Identifier: GPL-2.0
++dtb-y += hi9500-t511-a.dtb
+ dtb-$(CONFIG_ARCH_HISI) += hi3660-hikey960.dtb
+ dtb-$(CONFIG_ARCH_HISI) += hi3670-hikey970.dtb
+ dtb-$(CONFIG_ARCH_HISI) += hi3798cv200-poplar.dtb
+ dtb-$(CONFIG_ARCH_HISI) += hi6220-hikey.dtb

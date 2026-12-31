@@ -1,0 +1,22 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/dts-v1/;
+
+#include "hi9500-hib5000-modem-v3.dtsi"
+
+/ {
+	model = "ZWP T511-A (Hi9500 RAM research)";
+	compatible = "hisilicon,hi9500";
+
+	aliases {
+		serial0 = &uart0;
+	};
+
+	chosen {
+		stdout-path = "serial0:115200n8";
+		bootargs = "earlycon=pl011,0xe4024000 console=ttyAMA0,115200 maxcpus=1 rdinit=/init";
+	};
+};
+
+&uart0 {
+	status = "okay";
+};

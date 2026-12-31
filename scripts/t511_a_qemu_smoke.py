@@ -1,0 +1,113 @@
+#!/usr/bin/env python3
+"""Boot the G1 initramfs on QEMU virt; this is not a Hi9500 hardware test."""
+
+import argparse
+import os
+from pathlib import Path
+import selectors
+import subprocess
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("image", type=Path)
+    parser.add_argument("--log", type=Path, default=ROOT / "audit/qemu-virt-smoke.log")
+    args = parser.parse_args()
+    image = args.image.resolve()
+    log_path = args.log if args.log.is_absolute() else ROOT / args.log
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    command = [
+        "qemu-system-aarch64",
+        "-machine", "virt,gic-version=2",
+        "-cpu", "cortex-a73",
+        "-smp", "1",
+        "-m", "256M",
+        "-kernel", str(image),
+        "-append", "earlycon=pl011,0x9000000 console=ttyAMA0,115200 maxcpus=1 rdinit=/init",
+        "-nic", "none",
+        "-monitor", "none",
+        "-display", "none",
+        "-serial", "stdio",
+        "-no-reboot",
+    ]
+    process = subprocess.Popen(
+        command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT, bufsize=0,
+    )
+    selector = selectors.DefaultSelector()
+    selector.register(process.stdout, selectors.EVENT_READ)
+    output = bytearray()
+    entered = False
+    commands_sent = False
+    passed = False
+    deadline = time.monotonic() + 150
+    marker_commands = (
+        "\n"
+        "echo __T511_A_G1_BEGIN__\n"
+        "uname -a\n"
+        "cat /proc/cmdline\n"
+        "pidof procd && echo __PROCD_OK__\n"
+        "ubus list && echo __UBUS_OK__\n"
+        "mount | grep ' on / type tmpfs ' && echo __RAM_ROOT__\n"
+        "test ! -e /proc/mtd && echo __NO_MTD__\n"
+        "echo __T511_A_G1_PASS__\n"
+    ).encode()
+    try:
+        while time.monotonic() < deadline:
+            if process.poll() is not None and not selector.select(timeout=0):
+                break
+            for key, _ in selector.select(timeout=0.25):
+                chunk = os.read(key.fileobj.fileno(), 65536)
+                if not chunk:
+                    continue
+                output.extend(chunk)
+                print(chunk.decode("utf-8", errors="replace"), end="", flush=True)
+            recent = bytes(output[-16384:])
+            if not entered and b"Please press Enter to activate this console" in recent:
+                process.stdin.write(b"\n")
+                process.stdin.flush()
+                entered = True
+            if entered and not commands_sent and b"root@" in recent and recent.rstrip().endswith(b"#"):
+                process.stdin.write(marker_commands)
+                process.stdin.flush()
+                commands_sent = True
+            required = (b"__PROCD_OK__", b"__UBUS_OK__", b"__RAM_ROOT__", b"__NO_MTD__", b"__T511_A_G1_PASS__")
+            if all(marker in output for marker in required):
+                passed = True
+                break
+        if passed:
+            process.stdin.write(b"poweroff -f\n")
+            process.stdin.flush()
+            try:
+                process.wait(timeout=8)
+            except subprocess.TimeoutExpired:
+                process.terminate()
+                process.wait(timeout=5)
+        else:
+            process.terminate()
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=5)
+    finally:
+        selector.close()
+        log_path.write_bytes(output)
+        if process.poll() is None:
+            process.kill()
+            process.wait(timeout=5)
+
+    required = (b"__PROCD_OK__", b"__UBUS_OK__", b"__RAM_ROOT__", b"__NO_MTD__", b"__T511_A_G1_PASS__")
+    missing = [marker.decode() for marker in required if marker not in output]
+    passed = not missing and b"maxcpus=1" in output and b"skip_initramfs" not in output
+    print(f"QEMU virt smoke: {'PASS' if passed else 'FAIL'}; missing={missing}")
+    print("This result does not validate Hi9500 registers, clocks, PSCI, watchdog or boot entry.")
+    if not passed:
+        raise SystemExit(1)
+
+
+if __name__ == "__main__":
+    main()

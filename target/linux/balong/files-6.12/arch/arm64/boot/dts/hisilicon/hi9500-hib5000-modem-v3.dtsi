@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* Runtime memory contract sampled from hib5000_modem_v3 on T511-A. */
+
+#include "hi9500.dtsi"
+
+/ {
+	memory@13800000 {
+		device_type = "memory";
+		reg = <0x13800000 0x2c700000>;
+	};
+
+	reserved-memory {
+		#address-cells = <1>;
+		#size-cells = <1>;
+		ranges;
+
+		rdr@3e800000 {
+			reg = <0x3e800000 0x300000>;
+			no-map;
+		};
+
+		/* Reserve the observed size without inventing a physical address. */
+		mdmlog {
+			size = <0xa00000>;
+			alignment = <0x1000>;
+			no-map;
+		};
+	};
+
+	/* Fixed rates are a temporary UART handoff description, not a CRG driver. */
+	uart_clk: uart-clock {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <100000000>;
+	};
+
+	apb_pclk: apb-clock {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <133000000>;
+	};
+};

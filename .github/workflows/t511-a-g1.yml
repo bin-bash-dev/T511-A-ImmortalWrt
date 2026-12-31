@@ -1,0 +1,110 @@
+name: T511-A G1 RAM-only build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: t511-a-g1-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    env:
+      TZ: UTC
+      LC_ALL: C.UTF-8
+    steps:
+      - name: Check out pinned source and port
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install build and audit tools
+        run: |
+          sudo apt-get update
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            build-essential clang flex bison g++ gawk gcc-multilib g++-multilib \
+            gettext git libncurses-dev libssl-dev python3 python3-setuptools \
+            python3-pyelftools rsync swig unzip zlib1g-dev file wget curl cpio \
+            device-tree-compiler qemu-system-arm qemu-utils zstd xz-utils \
+            cmake ninja-build pkg-config libelf-dev libdw-dev
+
+      - name: Audit port inputs
+        run: python3 scripts/t511_a_g1_audit.py source
+
+      - name: Install pinned feeds
+        run: |
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+      - name: Configure RAM-only target
+        run: |
+          cp .github/configs/t511-a-g1.config .config
+          make defconfig
+          grep -E '^CONFIG_TARGET_(balong|ROOTFS_INITRAMFS|INITRAMFS)' .config
+          if grep -E '^CONFIG_PACKAGE_(mtd|block-mount|luci|default-settings-chn|kmod-nf-nathelper)=y' .config; then
+            echo 'A forbidden default package was re-enabled' >&2
+            exit 1
+          fi
+          cp .config audit-input.config
+
+      - name: Build source-only research artifacts
+        shell: bash
+        run: |
+          set -o pipefail
+          export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          if ! make -j"$(nproc)" V=s > build.log 2>&1; then
+            tail -n 300 build.log
+            exit 1
+          fi
+          tail -n 80 build.log
+
+      - name: Audit final kernel, DTB, Image and initramfs
+        run: |
+          python3 scripts/t511_a_g1_audit.py artifacts
+          {
+            echo "source_commit=$(git rev-parse HEAD)"
+            echo "release_base=4fc16f2985a358bd43bb522e43f05395fcbd6ed5"
+            echo "release_tree=5b31f417bd31dce9e38e3794b8ee50a92defcf3e"
+            echo "source_date_epoch=$(git log -1 --format=%ct)"
+            sha256sum feeds.conf.default .github/configs/t511-a-g1.config audit-input.config
+            sha256sum bin/targets/balong/hi9500/*zwp_t511-a*
+          } > audit/source-provenance.txt
+
+      - name: Boot initramfs with QEMU virt
+        run: |
+          image="$(find bin/targets/balong/hi9500 -maxdepth 1 -type f -name '*zwp_t511-a-initramfs-kernel.bin' -print -quit)"
+          test -n "$image"
+          python3 scripts/t511_a_qemu_smoke.py "$image"
+
+      - name: Publish audit summary
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          for name in ('g1-source-audit.json', 'g1-artifacts-audit.json'):
+              path = Path('audit') / name
+              if path.is_file():
+                  report = json.loads(path.read_text())
+                  print(f"{name}: {report['status']} ({len(report['checks'])} checks)")
+          PY
+
+      - name: Upload research artifacts and evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: t511-a-g1-${{ github.sha }}
+          path: |
+            bin/targets/balong/hi9500/*zwp_t511-a*
+            audit/
+            audit-input.config
+            build.log
+          if-no-files-found: warn
+          retention-days: 14
