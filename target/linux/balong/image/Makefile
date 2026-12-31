@@ -30,4 +30,8 @@ define Device/zwp_t511-a
 endef
 TARGET_DEVICES += zwp_t511-a
 
+# Artifacts have no rootfs image, but the generic artifact rule expects this aggregate.
+.PHONY: zwp_t511-a-images
+zwp_t511-a-images:
+
 $(eval $(call BuildImage))

@@ -50,25 +50,6 @@ jobs:
           fi
           cp .config audit-input.config
 
-      - name: Resolve target kernel Kconfig without prompts
-        shell: bash
-        run: |
-          set +o pipefail
-          if ! yes '' 2>/dev/null | make -j"$(nproc)" kernel_oldconfig V=s > kernel-oldconfig.log 2>&1; then
-            tail -n 200 kernel-oldconfig.log
-            exit 1
-          fi
-          set -o pipefail
-          tail -n 60 kernel-oldconfig.log
-
-      - name: Capture resolved kernel configuration
-        if: always()
-        run: |
-          cp target/linux/balong/hi9500/config-6.12 audit/generated-target-kconfig
-          git diff -- target/linux/balong/hi9500/config-6.12 > audit/kernel-oldconfig-target.diff
-          config="$(find build_dir -path '*/linux-balong_hi9500/linux-*/.config' -type f -print -quit)"
-          if [ -n "$config" ]; then cp "$config" audit/resolved-full-kernel.config; fi
-
       - name: Build source-only research artifacts
         shell: bash
         run: |
@@ -120,7 +101,6 @@ jobs:
             bin/targets/balong/hi9500/*zwp_t511-a*
             audit/
             audit-input.config
-            kernel-oldconfig.log
             build.log
           if-no-files-found: warn
           retention-days: 14
