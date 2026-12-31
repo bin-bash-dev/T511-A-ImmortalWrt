@@ -11,6 +11,7 @@ import re
 import struct
 import subprocess
 import sys
+import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
 BASE_COMMIT = "4fc16f2985a358bd43bb522e43f05395fcbd6ed5"
@@ -96,6 +97,13 @@ def source_audit(audit):
         audit.require(forbidden not in dts_text, f"stock boot argument excluded: {forbidden}")
     for token in ("earlycon=pl011,0xe4024000", "console=ttyAMA0,115200", "maxcpus=1", "rdinit=/init"):
         audit.require(token in dts_text, f"research boot argument present: {token}")
+
+    seed = (ROOT / ".github/configs/t511-a-g1.config").read_text(encoding="utf-8")
+    for token in ("CONFIG_KERNEL_DEVTMPFS=y", "CONFIG_KERNEL_DEVTMPFS_MOUNT=y", "CONFIG_TARGET_INITRAMFS_FORCE=y"):
+        audit.require(token in seed, f"top-level seed contains {token}")
+    target_config = (TARGET / "hi9500/config-6.12").read_text(encoding="utf-8")
+    for token in ('CONFIG_CMDLINE="rdinit=/init"', "CONFIG_CMDLINE_EXTEND=y"):
+        audit.require(token in target_config, f"INITRAMFS_FORCE dependency present: {token}")
 
     feeds = (ROOT / "feeds.conf.default").read_text(encoding="utf-8").splitlines()
     pinned = [line for line in feeds if line.startswith("src-git ") and re.search(r"\^[0-9a-f]{40}(?:\s|$)", line)]
@@ -245,13 +253,22 @@ def audit_image(audit, path):
     }
 
 
-def audit_cpio(audit, kernel_dir, output_dir):
-    archive = kernel_dir / "usr/initramfs_data.cpio.gz"
-    audit.require(archive.is_file(), "embedded gzip initramfs archive exists", archive)
-    if not archive.is_file():
+def audit_cpio(audit, kernel_dir, output_dir, config):
+    archive = kernel_dir / "usr/initramfs_data.cpio"
+    packed = kernel_dir / "usr/initramfs_inc_data"
+    audit.require(archive.is_file(), "uncompressed embedded initramfs archive exists", archive)
+    audit.require(packed.is_file(), "packed embedded initramfs exists", packed)
+    if not archive.is_file() or not packed.is_file():
         return
-    with gzip.open(archive, "rb") as stream:
-        cpio_data = stream.read()
+    cpio_data = archive.read_bytes()
+    packed_data = packed.read_bytes()
+    audit.require(config.get("CONFIG_INITRAMFS_COMPRESSION_GZIP") == "y", "embedded initramfs uses gzip")
+    audit.require(packed_data.startswith(b"\x1f\x8b"), "packed initramfs has gzip magic")
+    try:
+        unpacked = gzip.decompress(packed_data)
+        audit.require(unpacked == cpio_data, "packed initramfs decompresses to the audited cpio")
+    except (gzip.BadGzipFile, EOFError, zlib.error) as exc:
+        audit.require(False, "packed initramfs is valid gzip", exc)
     result = subprocess.run(["cpio", "-it"], input=cpio_data, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True)
     listing = result.stdout.decode("utf-8", errors="strict")
     (output_dir / "initramfs-files.txt").write_text(listing, encoding="utf-8")
@@ -290,7 +307,7 @@ def artifact_audit(audit, output_dir):
             "CONFIG_COMMON_CLK", "CONFIG_DEVTMPFS",
             "CONFIG_DEVTMPFS_MOUNT", "CONFIG_SERIAL_AMBA_PL011",
             "CONFIG_SERIAL_AMBA_PL011_CONSOLE", "CONFIG_BLK_DEV_INITRD",
-            "CONFIG_INITRAMFS_FORCE",
+            "CONFIG_CMDLINE_EXTEND", "CONFIG_INITRAMFS_FORCE",
         ):
             audit.require(config.get(key) == "y", f"final kernel {key}=y", config.get(key))
         for key in (
@@ -303,12 +320,13 @@ def artifact_audit(audit, output_dir):
         audit.require(config.get("CONFIG_EXTRA_FIRMWARE") == '""', "no built-in extra firmware", config.get("CONFIG_EXTRA_FIRMWARE"))
         audit.require(config.get("CONFIG_ARM64_VA_BITS") == "39", "final kernel ARM64_VA_BITS=39", config.get("CONFIG_ARM64_VA_BITS"))
         audit.require(config.get("CONFIG_ARM64_PA_BITS") == "48", "final kernel ARM64_PA_BITS=48", config.get("CONFIG_ARM64_PA_BITS"))
-        audit.require(config.get("CONFIG_ARM64_PAGE_SHIFT") == "12", "final kernel ARM64_PAGE_SHIFT=12", config.get("CONFIG_ARM64_PAGE_SHIFT"))
+        audit.require(config.get("CONFIG_PAGE_SHIFT") == "12", "final kernel PAGE_SHIFT=12", config.get("CONFIG_PAGE_SHIFT"))
+        audit.require(config.get("CONFIG_CMDLINE") == '"rdinit=/init"', "built-in initramfs entry fallback", config.get("CONFIG_CMDLINE"))
         fixed_clock = kernel_dir / "drivers/clk/clk-fixed-rate.o"
         audit.require(fixed_clock.is_file(), "fixed-rate clock driver object built", fixed_clock)
         audit.require(bool(config.get("CONFIG_INITRAMFS_SOURCE")) and config.get("CONFIG_INITRAMFS_SOURCE") != '""', "initramfs source recorded", config.get("CONFIG_INITRAMFS_SOURCE"))
         (output_dir / "final-kernel.config").write_text(config_path.read_text(encoding="utf-8"), encoding="utf-8")
-        audit_cpio(audit, kernel_dir, output_dir)
+        audit_cpio(audit, kernel_dir, output_dir, config)
     if root_dir:
         modules = [path for path in root_dir.rglob("*.ko") if path.is_file()]
         firmware_root = root_dir / "lib/firmware"
