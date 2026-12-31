@@ -285,6 +285,7 @@ def artifact_audit(audit, output_dir):
         config = read_config(config_path)
         for key in (
             "CONFIG_ARM64", "CONFIG_ARM64_4K_PAGES", "CONFIG_ARM_AMBA",
+            "CONFIG_ARM64_VA_BITS_39", "CONFIG_ARM64_PA_BITS_48", "CONFIG_CPU_LITTLE_ENDIAN",
             "CONFIG_ARM_ARCH_TIMER", "CONFIG_ARM_GIC", "CONFIG_ARM_PSCI_FW",
             "CONFIG_COMMON_CLK", "CONFIG_FIXED_CLOCK", "CONFIG_DEVTMPFS",
             "CONFIG_DEVTMPFS_MOUNT", "CONFIG_SERIAL_AMBA_PL011",
@@ -300,6 +301,9 @@ def artifact_audit(audit, output_dir):
         ):
             audit.require(config.get(key, "n") == "n", f"final kernel {key} disabled", config.get(key))
         audit.require(config.get("CONFIG_EXTRA_FIRMWARE") == '""', "no built-in extra firmware", config.get("CONFIG_EXTRA_FIRMWARE"))
+        audit.require(config.get("CONFIG_ARM64_VA_BITS") == "39", "final kernel ARM64_VA_BITS=39", config.get("CONFIG_ARM64_VA_BITS"))
+        audit.require(config.get("CONFIG_ARM64_PA_BITS") == "48", "final kernel ARM64_PA_BITS=48", config.get("CONFIG_ARM64_PA_BITS"))
+        audit.require(config.get("CONFIG_ARM64_PAGE_SHIFT") == "12", "final kernel ARM64_PAGE_SHIFT=12", config.get("CONFIG_ARM64_PAGE_SHIFT"))
         audit.require(bool(config.get("CONFIG_INITRAMFS_SOURCE")) and config.get("CONFIG_INITRAMFS_SOURCE") != '""', "initramfs source recorded", config.get("CONFIG_INITRAMFS_SOURCE"))
         (output_dir / "final-kernel.config").write_text(config_path.read_text(encoding="utf-8"), encoding="utf-8")
         audit_cpio(audit, kernel_dir, output_dir)

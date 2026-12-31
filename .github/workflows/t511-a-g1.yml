@@ -50,6 +50,18 @@ jobs:
           fi
           cp .config audit-input.config
 
+      - name: Resolve target kernel Kconfig without prompts
+        shell: bash
+        run: |
+          set -o pipefail
+          if ! yes '' | make kernel_oldconfig V=s > kernel-oldconfig.log 2>&1; then
+            tail -n 200 kernel-oldconfig.log
+            exit 1
+          fi
+          cp target/linux/balong/hi9500/config-6.12 audit/generated-target-kconfig
+          git diff -- target/linux/balong/hi9500/config-6.12 > audit/kernel-oldconfig-target.diff
+          tail -n 60 kernel-oldconfig.log
+
       - name: Build source-only research artifacts
         shell: bash
         run: |
@@ -101,6 +113,7 @@ jobs:
             bin/targets/balong/hi9500/*zwp_t511-a*
             audit/
             audit-input.config
+            kernel-oldconfig.log
             build.log
           if-no-files-found: warn
           retention-days: 14
